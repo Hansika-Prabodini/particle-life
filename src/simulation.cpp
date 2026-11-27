@@ -169,49 +169,61 @@ void Simulation::step() {
                 }
             }
 
-            const double* const cx = cand_x_.data();
-            const double* const cy = cand_y_.data();
-            const std::uint8_t* const cs = cand_species_.data();
-            const std::uint32_t* const ci = cand_idx_.data();
+            const double* __restrict const cx = cand_x_.data();
+            const double* __restrict const cy = cand_y_.data();
+            const std::uint8_t* __restrict const cs = cand_species_.data();
+            const std::uint32_t* __restrict const ci = cand_idx_.data();
 
             // (3) Force accumulation for every particle in this cell, streaming
             //     the candidates in ascending original index (same order and
-            //     expressions as the all-pairs loop).
+            //     expressions as the all-pairs loop). The self candidate is
+            //     located once per particle and the scan is split around it.
+            //     Own-cell particles appear in the merged list in ascending
+            //     index order, so the self position only moves forward.
+            std::size_t self = 0;
             for (std::uint32_t s = own_begin; s < own_end; ++s) {
                 const std::uint32_t i = sidx_[s];
+                while (ci[self] != i) {
+                    ++self;
+                }
                 const double px = sx_[s];
                 const double py = sy_[s];
                 const double* const affinity_row = affinity_[sspecies_[s]];
                 double force_x = 0.0;
                 double force_y = 0.0;
 
-                for (std::size_t k = 0; k < cand_count; ++k) {
-                    if (ci[k] == i) {
-                        continue;
+                const auto scan = [&](std::size_t k_begin, std::size_t k_end) {
+                    for (std::size_t k = k_begin; k < k_end; ++k) {
+                        const double dx = wrapped_delta(cx[k] - px, width);
+                        // fl(dx*dx + dy*dy) >= dx*dx under round-to-nearest, so
+                        // this early reject matches the full test bit-for-bit.
+                        if (dx * dx >= interaction_radius_sq) {
+                            continue;
+                        }
+                        const double dy = wrapped_delta(cy[k] - py, height);
+                        const double distance_sq = dx * dx + dy * dy;
+
+                        if (distance_sq <= 1.0e-12 || distance_sq >= interaction_radius_sq) {
+                            continue;
+                        }
+
+                        const double distance = std::sqrt(distance_sq);
+                        double strength;
+                        if (distance < repulsion_radius) {
+                            strength = distance / repulsion_radius - 1.0;
+                        } else {
+                            const double envelope =
+                                1.0 - std::abs(2.0 * distance / interaction_radius - 1.0);
+                            strength = affinity_row[cs[k]] * envelope;
+                        }
+
+                        const double scaled = force_scale * strength / distance;
+                        force_x += dx * scaled;
+                        force_y += dy * scaled;
                     }
-
-                    const double dx = wrapped_delta(cx[k] - px, width);
-                    const double dy = wrapped_delta(cy[k] - py, height);
-                    const double distance_sq = dx * dx + dy * dy;
-
-                    if (distance_sq <= 1.0e-12 || distance_sq >= interaction_radius_sq) {
-                        continue;
-                    }
-
-                    const double distance = std::sqrt(distance_sq);
-                    double strength;
-                    if (distance < repulsion_radius) {
-                        strength = distance / repulsion_radius - 1.0;
-                    } else {
-                        const double envelope =
-                            1.0 - std::abs(2.0 * distance / interaction_radius - 1.0);
-                        strength = affinity_row[cs[k]] * envelope;
-                    }
-
-                    const double scaled = force_scale * strength / distance;
-                    force_x += dx * scaled;
-                    force_y += dy * scaled;
-                }
+                };
+                scan(0, self);
+                scan(self + 1, cand_count);
 
                 const Particle& particle = particles_[i];
                 double vx = (particle.vx + force_x) * damping;
