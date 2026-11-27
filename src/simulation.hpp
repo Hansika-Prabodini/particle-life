@@ -40,6 +40,24 @@ private:
     std::vector<double> next_vx_;
     std::vector<double> next_vy_;
     double affinity_[species_count][species_count]{};
+
+    // Uniform toroidal grid (cells are >= interaction radius on each axis).
+    static constexpr std::size_t grid_cols = 13;
+    static constexpr std::size_t grid_rows = 7;
+    static constexpr std::size_t grid_cells = grid_cols * grid_rows;
+
+    // Per-step scratch buffers, sized once in the constructor and reused.
+    std::vector<std::uint32_t> particle_cell_;  // cell of each particle (original order)
+    std::vector<std::uint32_t> cell_start_;     // grid_cells + 1 offsets
+    std::vector<std::uint32_t> cell_fill_;      // fill cursor per cell
+    std::vector<double> sx_;                    // cell-ordered SoA mirror
+    std::vector<double> sy_;
+    std::vector<std::uint8_t> sspecies_;
+    std::vector<std::uint32_t> sidx_;
+    std::vector<double> cand_x_;                // per-cell gathered candidates
+    std::vector<double> cand_y_;
+    std::vector<std::uint8_t> cand_species_;
+    std::vector<std::uint32_t> cand_idx_;
 };
 
 }  // namespace particle_life
